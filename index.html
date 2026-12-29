@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sistem Pakar Penyakit Kentang - Naive Bayes</title>
+<style>
+  body { font-family: Arial, sans-serif; background:#eef5ea; margin:0; color:#222; }
+  header { background:#2e7d32; color:#fff; padding:20px; text-align:center; }
+  header h1 { margin:0; font-size:22px; }
+  .container { max-width:1000px; margin:20px auto; padding:0 15px; }
+  .card { background:#fff; border-radius:8px; padding:20px; margin-bottom:20px; box-shadow:0 2px 6px rgba(0,0,0,.1); }
+  .card h2 { margin-top:0; color:#2e7d32; font-size:18px; }
+  label.g { display:block; padding:8px; border-bottom:1px solid #eee; cursor:pointer; }
+  button { background:#2e7d32; color:#fff; border:none; padding:10px 22px; border-radius:5px; cursor:pointer; margin-top:12px; margin-right:8px; }
+  button.reset { background:#757575; }
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; margin-top:10px; }
+  th,td { border:1px solid #ddd; padding:6px 8px; font-size:13px; text-align:left; }
+  th { background:#e8f5e9; }
+  td.cocok { background:#f1f8e9; font-weight:bold; }
+  .hasil { background:#e8f5e9; border-left:5px solid #2e7d32; padding:15px; border-radius:5px; }
+  .bar-wrap { background:#e0e0e0; border-radius:4px; height:14px; min-width:80px; }
+  .bar { background:#43a047; height:14px; border-radius:4px; }
+  .hidden { display:none; }
+  .warn { color:#c62828; font-weight:bold; }
+  .detail { font-size:14px; line-height:1.8; background:#fafafa; padding:14px; border-radius:5px; overflow-x:auto; }
+  .detail .judul { font-weight:bold; margin-top:14px; color:#1b5e20; }
+  .detail .langkah { margin-left:14px; }
+  .pecah { display:inline-block; text-align:center; vertical-align:middle; }
+  .pecah .atas { display:block; border-bottom:1px solid #333; padding:0 6px; }
+  .pecah .bawah { display:block; padding:0 6px; }
+  .kesimpulan { margin-top:14px; padding:10px; background:#e8f5e9; border-left:4px solid #2e7d32; font-weight:bold; }
+  .gambar { width:100%; max-width:320px; display:block; margin:0 auto 12px; border-radius:8px; }
+  .grafik-baris { display:flex; align-items:center; gap:8px; margin:8px 0; font-size:13px; }
+  .grafik-nama { width:35%; }
+  .grafik-baris .bar-wrap { flex:1; }
+  .grafik-nilai { width:50px; text-align:right; }
+</style>
+</head>
+<body>
+<header><h1>Sistem Pakar Penyakit Tanaman Kentang</h1><div>Metode: Teorema Bayes / Naive Bayes</div></header>
+
+<div class="container">
+  <div class="card">
+    <h2>1. Pilih Gejala (Evidence)</h2>
+    <div id="daftarGejala"></div>
+    <button onclick="diagnosa()">Diagnosa</button>
+    <button class="reset" onclick="resetForm()">Reset</button>
+    <p id="pesan" class="warn"></p>
+  </div>
+
+  <div id="areaHasil" class="hidden">
+    <div class="card">
+      <h2>2. Hasil Diagnosa</h2>
+      <div class="hasil">
+        <img id="gambarHasil" class="gambar" alt="Gambar penyakit">
+        <p id="infoGambar" class="warn"></p>
+        <h3 id="namaHasil" style="margin:0 0 8px"></h3>
+        <p id="persenHasil"></p>
+        <p><b>Keterangan:</b> <span id="ketHasil"></span></p>
+        <p><b>Solusi:</b> <span id="solusiHasil"></span></p>
+      </div>
+      <h3>Grafik Hasil Diagnosis</h3>
+      <div id="grafikHasil"></div>
+    </div>
+
+    <div class="card">
+      <h2>3. Ringkasan (Diurutkan dari Terbesar)</h2>
+      <div class="scroll">
+      <table>
+        <thead><tr><th>Hipotesis (Penyakit)</th><th>Nilai</th><th>Nilai ÷ Jumlah</th><th>Persen</th><th>Grafik</th></tr></thead>
+        <tbody id="tabelHasil"></tbody>
+        <tfoot><tr><th>Jumlah</th><th id="totalNilai"></th><th id="totalBagi"></th><th id="totalPersen"></th><th></th></tr></tfoot>
+      </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>4. Langkah Perhitungan</h2>
+      <div id="detail" class="detail"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Tabel Probabilitas p(E|H)</h2>
+    <p style="font-size:13px">Sel hijau tebal = gejala termasuk rule penyakit (nilai dari Tabel 1). Sel lain memakai nilai <b id="infoLain"></b>. Semua hasil dibulatkan <b id="infoDesimal"></b> angka di belakang koma.</p>
+    <div class="scroll" id="tabelProb"></div>
+  </div>
+</div>
+
+<script>
+  // ===== PENGATURAN =====
+  const NILAI_LAIN = 0.05;   // p(E|H) untuk gejala yang bukan ciri penyakit
+  const DESIMAL = 3;         // angka di belakang koma
+
+  function bulat(x) { const p = Math.pow(10, DESIMAL); return Math.round(x * p) / p; }
+  function f(x) { return x > 0 && x < 0.0005 ? x.toFixed(2 - Math.floor(Math.log10(x))) : x.toFixed(DESIMAL); }
+
+  // ===== FOTO PENYAKIT (foto lokal sejajar dengan file HTML) =====
+  const WIKI = "https://commons.wikimedia.org/wiki/Special:FilePath/";
+  const FOTO = {
+    "Busuk Daun (Phytophthora)": WIKI + "Late_blight_on_potato_leaf_2.jpg?width=640",
+    "Virus Penggulung Daun":     WIKI + "Potato_Leaf_Roll_Virus_UGA5356842.jpg?width=640",
+    "Layu Bakteri":              "Layu bakteri.jpg",
+    "Layu Fusarium":             "Layu fusarium.jpg",
+    "Bercak Daun (Alternaria)":  "Bercak daun.webp",
+    "Virus Y":                   "Virus Y.jpg",
+    "Virus X":                   "Virus X.webp"
+  };
+
+  // Ilustrasi cadangan jika foto gagal dimuat
+  const GAYA = {
+    "Layu Bakteri":              { daun:"#7a9a3a", sudut:55, tebal:15 },
+    "Layu Fusarium":             { daun:"#e0c53a", sudut:45, tebal:15 },
+    "Busuk Daun (Phytophthora)": { daun:"#4f9a45", sudut:0, tebal:20, bercak:"#3e2723" },
+    "Bercak Daun (Alternaria)":  { daun:"#5a9e47", sudut:5, tebal:20, bercak:"#8d5524", cincin:true },
+    "Virus Penggulung Daun":     { daun:"#8bbf5a", sudut:-50, tebal:9, gulung:true },
+    "Virus Y":                   { daun:"#4f9a45", sudut:-15, tebal:18, bercak:"#cddc39", batang:"#795548" },
+    "Virus X":                   { daun:"#4f9a45", sudut:-20, tebal:20, bercak:"#fff59d" }
+  };
+
+  function ilustrasi(nama) {
+    const g = GAYA[nama];
+    let daun = "";
+    [55, 90, 125].forEach(y => {
+      [-1, 1].forEach(sisi => {
+        daun += `<g transform="translate(160,${y}) scale(${sisi},1) rotate(${g.sudut})">
+          <ellipse cx="45" cy="0" rx="43" ry="${g.tebal}" fill="${g.daun}"/>
+          <path d="M0 0 H80" stroke="#2e5d27" stroke-width="2"/>`;
+        if (g.bercak) [[30,-7],[52,8],[68,-3]].forEach(([x, b]) => {
+          daun += `<circle cx="${x}" cy="${b}" r="6" fill="${g.bercak}"/>`;
+          if (g.cincin) daun += `<circle cx="${x}" cy="${b}" r="3" fill="none" stroke="#3e2723"/>`;
+        });
+        if (g.gulung) daun += `<path d="M8 -5 Q45 -18 82 -4" fill="none" stroke="#e6ee9c" stroke-width="4"/>`;
+        daun += `</g>`;
+      });
+    });
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 230">
+      <rect width="320" height="230" fill="#f7fbf5"/>
+      <rect y="190" width="320" height="40" fill="#a1887f"/>
+      <path d="M160 195 V45" stroke="${g.batang || "#558b2f"}" stroke-width="7"/>
+      ${daun}
+      <text x="160" y="218" text-anchor="middle" font-family="Arial" font-size="14" fill="#fff">${nama}</text>
+    </svg>`;
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+
+  // ===== TABEL 1: GEJALA + NILAI PROBABILITAS BAYES =====
+  const GEJALA = {
+    G1:  { nama: "Pucuk/titik tumbuh layu", nilai: 0.9 },
+    G2:  { nama: "Titik tumbuh yang layu menjalar ke batang dan daun yang sudah tua hingga akar", nilai: 0.6 },
+    G3:  { nama: "Seluruh tanaman/rumpun tanaman layu", nilai: 0.8 },
+    G4:  { nama: "Tanaman tiba-tiba layu", nilai: 0.6 },
+    G5:  { nama: "Tanaman terlihat layu sebagian (sebagian rumpun layu)", nilai: 0.9 },
+    G6:  { nama: "Layu dimulai dari bawah", nilai: 0.6 },
+    G7:  { nama: "Tulang daun berwarna kuning", nilai: 0.6 },
+    G8:  { nama: "Jika batang dibelah, jaringan batang daun berwarna cokelat", nilai: 0.8 },
+    G9:  { nama: "Tanaman mengering", nilai: 0.8 },
+    G10: { nama: "Terdapat bercak-bercak pada daun bagian tengah dan tepi", nilai: 0.8 },
+    G11: { nama: "Bercak-bercak melebar, bulat berwarna cokelat atau hitam", nilai: 0.6 },
+    G12: { nama: "Serangan menyebar ke batang, tangkai dan umbi", nilai: 0.5 },
+    G13: { nama: "Serangan dimulai pada daun yang tua", nilai: 0.8 },
+    G14: { nama: "Serangan menyebar ke daun yang muda", nilai: 0.6 },
+    G15: { nama: "Daun mengering dan gugur", nilai: 0.4 },
+    G16: { nama: "Tepi daun menggulung dari arah tangkai daun ke atas dan lebih tegak dari daun yang sehat", nilai: 0.8 },
+    G17: { nama: "Daun kaku", nilai: 0.8 },
+    G18: { nama: "Daun mudah dipatahkan", nilai: 0.6 },
+    G19: { nama: "Timbul belang-belang pada daun", nilai: 0.7 },
+    G20: { nama: "Pertumbuhan terlambat", nilai: 0.6 },
+    G21: { nama: "Tulang daun menggulung", nilai: 0.8 },
+    G22: { nama: "Terlihat garis cokelat pada batang dan tangkai daun", nilai: 0.5 },
+    G23: { nama: "Daun mudah gugur", nilai: 0.6 },
+    G24: { nama: "Muncul belang-belang pada daun berwarna kuning pucat diantara tulang daun", nilai: 0.5 },
+    G25: { nama: "Tulang daun terlihat tenggelam", nilai: 0.5 },
+    G26: { nama: "Permukaan daun tidak rata atau terlihat menonjol", nilai: 0.5 },
+    G27: { nama: "Warna antara tulang dan daun berbeda", nilai: 0.8 }
+  };
+
+  // ===== RULE BASE: HIPOTESIS (PENYAKIT) =====
+  const PRIOR = bulat(1 / 7);   // 0,143 (dibulatkan 3 desimal)
+  const PENYAKIT = {
+    "Layu Bakteri": {
+      prior: PRIOR, gejala: ["G1","G2","G3"],
+      ket: "Penyakit akibat bakteri Ralstonia solanacearum, menyerang pembuluh tanaman sehingga tanaman layu.",
+      solusi: "Cabut dan musnahkan tanaman sakit, rotasi dengan tanaman non-Solanaceae, gunakan bibit sehat."
+    },
+    "Layu Fusarium": {
+      prior: PRIOR, gejala: ["G4","G5","G7","G8","G9"],
+      ket: "Penyakit akibat jamur Fusarium yang menyumbat pembuluh batang sehingga tanaman layu dan mengering.",
+      solusi: "Gunakan bibit sehat, perbaiki drainase, rotasi tanaman, musnahkan tanaman terserang."
+    },
+    "Busuk Daun (Phytophthora)": {
+      prior: PRIOR, gejala: ["G10","G11","G12","G13"],
+      ket: "Penyakit akibat jamur Phytophthora infestans, menyerang daun, batang, tangkai dan umbi.",
+      solusi: "Gunakan fungisida (mankozeb/metalaksil), perbaiki drainase, gunakan varietas tahan."
+    },
+    "Bercak Daun (Alternaria)": {
+      prior: PRIOR, gejala: ["G10","G13","G14","G15"],
+      ket: "Penyakit akibat jamur Alternaria solani, bercak pada daun tua yang menyebar ke daun muda.",
+      solusi: "Buang daun terinfeksi, semprot fungisida, atur jarak tanam dan pemupukan seimbang."
+    },
+    "Virus Penggulung Daun": {
+      prior: PRIOR, gejala: ["G16","G17","G18"],
+      ket: "Penyakit akibat virus penggulung daun: tepi daun menggulung ke atas, daun kaku dan mudah dipatahkan.",
+      solusi: "Cabut tanaman terserang, kendalikan serangga vektor (kutu daun), gunakan bibit bebas virus."
+    },
+    "Virus Y": {
+      prior: PRIOR, gejala: ["G19","G20","G21","G22","G23"],
+      ket: "Penyakit akibat Virus Y: belang-belang pada daun, pertumbuhan terlambat, tulang daun menggulung, garis cokelat pada batang.",
+      solusi: "Cabut tanaman terserang, kendalikan kutu daun sebagai vektor, gunakan bibit bebas virus."
+    },
+    "Virus X": {
+      prior: PRIOR, gejala: ["G24","G25","G26","G27"],
+      ket: "Penyakit akibat Virus X: belang kuning pucat di antara tulang daun, tulang daun tenggelam, permukaan daun tidak rata.",
+      solusi: "Gunakan bibit bebas virus, bersihkan alat pertanian, cabut dan musnahkan tanaman terserang."
+    }
+  };
+
+  // ===== TABEL p(E|H) LENGKAP =====
+  // Isi OVERRIDE bila dosen memberi nilai khusus, contoh: "Virus X": { G1: 0.1 }
+  const OVERRIDE = {};
+  const PROB = {};
+  const NAMA = Object.keys(PENYAKIT);
+  for (const h of NAMA) {
+    PROB[h] = {};
+    for (const g in GEJALA)
+      PROB[h][g] = PENYAKIT[h].gejala.includes(g) ? GEJALA[g].nilai : NILAI_LAIN;
+    if (OVERRIDE[h]) Object.assign(PROB[h], OVERRIDE[h]);
+  }
+
+  function tampilGejala() {
+    let h = "";
+    for (const k in GEJALA)
+      h += `<label class="g"><input type="checkbox" value="${k}"> ${k} - ${GEJALA[k].nama}</label>`;
+    document.getElementById("daftarGejala").innerHTML = h;
+  }
+
+  function tampilProb() {
+    document.getElementById("infoLain").textContent = NILAI_LAIN;
+    document.getElementById("infoDesimal").textContent = DESIMAL;
+    let h = "<table><thead><tr><th>Probabilitas</th>";
+    NAMA.forEach((p, i) => h += `<th>H${i+1}<br>${p}</th>`);
+    h += "</tr></thead><tbody><tr><td><b>p(H)</b></td>";
+    NAMA.forEach(p => h += `<td>${f(PENYAKIT[p].prior)}</td>`);
+    h += "</tr>";
+    for (const g in GEJALA) {
+      h += `<tr><td>p(${g}|H)</td>`;
+      NAMA.forEach(p => {
+        const cocok = PENYAKIT[p].gejala.includes(g);
+        h += `<td class="${cocok ? "cocok" : ""}">${PROB[p][g]}</td>`;
+      });
+      h += "</tr>";
+    }
+    h += "</tbody></table>";
+    document.getElementById("tabelProb").innerHTML = h;
+  }
+
+  function diagnosa() {
+    const pilih = Array.from(document.querySelectorAll("#daftarGejala input:checked")).map(c => c.value);
+    const pesan = document.getElementById("pesan");
+    if (pilih.length === 0) {
+      pesan.textContent = "Pilih minimal satu gejala!";
+      document.getElementById("areaHasil").classList.add("hidden");
+      return;
+    }
+    // ---- tahap Laporan 2: diagnosis baru tersedia untuk G1, G2, G3 ----
+    if (pilih.some(g => !["G1","G2","G3"].includes(g))) {
+      pesan.textContent = "Diagnosa untuk G4-G27 masih dalam pengembangan. Pilih G1, G2, atau G3.";
+      document.getElementById("areaHasil").classList.add("hidden");
+      return;
+    }
+    pesan.textContent = "";
+
+    // ---- nilai tiap hipotesis (dibulatkan) ----
+    const hasil = NAMA.map((nama, i) => {
+      const prior = PENYAKIT[nama].prior;
+      const faktor = pilih.map(g => PROB[nama][g]);
+      let mentah = prior;
+      faktor.forEach(v => mentah *= v);
+      return { kode: "H" + (i + 1), nama, mentah, nilai: bulat(mentah), rumus: faktor.concat([f(prior)]).join(" × ") };
+    });
+
+    let jumlah = bulat(hasil.reduce((a, b) => a + b.nilai, 0));
+    // jika semua jadi 0,000, pakai nilai tanpa pembulatan
+    if (jumlah === 0) {
+      hasil.forEach(h => h.nilai = h.mentah);
+      jumlah = hasil.reduce((a, b) => a + b.nilai, 0);
+    }
+    hasil.forEach(h => h.bagi = bulat(h.nilai / jumlah));
+
+    // ---- langkah perhitungan ----
+    const evid = pilih.join(", ");
+    const atas = pilih.map(g => `p(${g}|Hi)`).join(" × ") + " × p(Hi)";
+    const bawah = "Σ [ " + pilih.map(g => `p(${g}|Hk)`).join(" × ") + " × p(Hk) ]";
+
+    let d = `<div class="judul">Hitung probabilitas hipotesis jika yang diamati ${evid}</div>
+      <p>p(Hi | ${evid}) =
+        <span class="pecah"><span class="atas">${atas}</span><span class="bawah">${bawah}</span></span></p>
+      <p style="font-size:13px">Semua angka dibulatkan ${DESIMAL} angka di belakang koma.</p>
+
+      <div class="judul">Langkah 1: Nilai setiap hipotesis (pembilang)</div><div class="langkah">`;
+    hasil.forEach(h => {
+      d += `${h.kode} (${h.nama}) = ${h.rumus} = <b>${f(h.nilai)}</b><br>`;
+    });
+    d += `</div>
+
+      <div class="judul">Langkah 2: Penyebut (jumlah semua nilai)</div><div class="langkah">
+      ${hasil.map(h => f(h.nilai)).join(" + ")} = <b>${f(jumlah)}</b></div>
+
+      <div class="judul">Langkah 3: Probabilitas tiap hipotesis</div><div class="langkah">`;
+    hasil.forEach((h, i) => {
+      const huruf = String.fromCharCode(97 + i);
+      d += `${huruf}. ${h.kode} (${h.nama}) dan ${evid}<br>
+            = <span class="pecah"><span class="atas">${f(h.nilai)}</span><span class="bawah">${f(jumlah)}</span></span>
+            = <b>${f(h.bagi)}</b> (${(h.bagi*100).toFixed(1)}%)<br>`;
+    });
+    const totalBagi = hasil.reduce((a, b) => a + b.bagi, 0);
+    d += `<br>Total = ${f(totalBagi)} ≈ 1</div>`;
+
+    const urut = hasil.slice().sort((a, b) => b.bagi - a.bagi);
+    const top = urut[0];
+    d += `<div class="kesimpulan">Kesimpulan: hipotesis yang paling memungkinkan jika diamati ${evid}
+          adalah ${top.kode} (${top.nama}) dengan probabilitas ${f(top.bagi)} (${(top.bagi*100).toFixed(1)}%).</div>`;
+    document.getElementById("detail").innerHTML = d;
+
+    // ---- hasil utama ----
+    document.getElementById("namaHasil").textContent = top.nama;
+    document.getElementById("persenHasil").textContent = "Tingkat keyakinan: " + (top.bagi*100).toFixed(1) + "%";
+    document.getElementById("ketHasil").textContent = PENYAKIT[top.nama].ket;
+    document.getElementById("solusiHasil").textContent = PENYAKIT[top.nama].solusi;
+
+    // ---- gambar ----
+    const img = document.getElementById("gambarHasil");
+    const info = document.getElementById("infoGambar");
+    info.textContent = "";
+    img.onerror = () => {
+      img.onerror = null;
+      info.textContent = "Foto gagal dimuat: " + FOTO[top.nama];
+      img.src = ilustrasi(top.nama);
+    };
+    img.src = FOTO[top.nama] || ilustrasi(top.nama);
+
+    // ---- grafik ----
+    document.getElementById("grafikHasil").innerHTML = urut.map(h =>
+      `<div class="grafik-baris">
+         <span class="grafik-nama">${h.nama}</span>
+         <div class="bar-wrap"><div class="bar" style="width:${h.bagi*100}%"></div></div>
+         <span class="grafik-nilai">${(h.bagi*100).toFixed(1)}%</span>
+       </div>`).join("");
+
+    // ---- tabel ringkasan ----
+    let baris = "";
+    urut.forEach(h => {
+      baris += `<tr><td>${h.kode} - ${h.nama}</td><td>${f(h.nilai)}</td>
+        <td>${f(h.bagi)}</td><td>${(h.bagi*100).toFixed(1)}%</td>
+        <td><div class="bar-wrap"><div class="bar" style="width:${h.bagi*100}%"></div></div></td></tr>`;
+    });
+    document.getElementById("tabelHasil").innerHTML = baris;
+    document.getElementById("totalNilai").textContent = f(jumlah);
+    document.getElementById("totalBagi").textContent = f(totalBagi);
+    document.getElementById("totalPersen").textContent = (totalBagi*100).toFixed(1) + "%";
+
+    const area = document.getElementById("areaHasil");
+    area.classList.remove("hidden");
+    area.scrollIntoView({ behavior: "smooth" });
+  }
+
+  function resetForm() {
+    document.querySelectorAll("#daftarGejala input").forEach(c => c.checked = false);
+    document.getElementById("areaHasil").classList.add("hidden");
+    document.getElementById("pesan").textContent = "";
+  }
+
+  tampilGejala();
+  tampilProb();
+</script>
+</body>
+</html>
